@@ -44,9 +44,11 @@
 #include "util/HeaderDateUtils.h"
 #include "util/ShortcutRegistry.h"
 #include "util/ShortcutUiMetadata.h"
+#include "util/TimeUtils.h"
 
 namespace {
 constexpr unsigned long RECENT_BOOK_LONG_PRESS_MS = 1000;
+constexpr unsigned long SYNC_DAY_NEXT_DAY_LONG_PRESS_MS = 1000;
 constexpr int DEFAULT_HOME_SHORTCUT_PAGE_SIZE = 4;
 constexpr int LYRA_HOME_SHORTCUT_PAGE_SIZE = 5;
 constexpr const char* CAROUSEL_FRAME_CACHE_DIR = "/.crosspoint/home-carousel-cache";
@@ -986,6 +988,10 @@ void HomeActivity::loop() {
           onReadingStatsOpen();
           break;
         case ShortcutId::SyncDay:
+          if (SETTINGS.syncDayLongPressNextDay && mappedInput.getHeldTime() >= SYNC_DAY_NEXT_DAY_LONG_PRESS_MS &&
+              incrementSyncDayOneDay()) {
+            return;
+          }
           onSyncDayOpen();
           break;
         case ShortcutId::Settings:
@@ -1191,6 +1197,35 @@ void HomeActivity::onReadingStatsOpen() {
 
 void HomeActivity::onSyncDayOpen() {
   activityManager.replaceActivity(std::make_unique<SyncDayActivity>(renderer, mappedInput));
+}
+
+bool HomeActivity::incrementSyncDayOneDay() {
+  const auto displayInfo = HeaderDateUtils::getDisplayDateInfo();
+  if (!TimeUtils::isClockValid(displayInfo.timestamp)) {
+    return false;
+  }
+
+  const uint32_t dayOrdinal = TimeUtils::getLocalDayOrdinal(displayInfo.timestamp);
+  if (dayOrdinal == 0 || dayOrdinal == UINT32_MAX) {
+    return false;
+  }
+
+  int year = 0;
+  unsigned month = 0;
+  unsigned day = 0;
+  if (!TimeUtils::getDateFromDayOrdinal(dayOrdinal + 1, year, month, day)) {
+    return false;
+  }
+
+  uint32_t epoch = 0;
+  if (!TimeUtils::setCurrentDate(year, month, day, &epoch)) {
+    return false;
+  }
+
+  APP_STATE.registerValidTimeSync(epoch);
+  APP_STATE.saveToFile();
+  requestFreshHomeRender(true);
+  return true;
 }
 
 void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }

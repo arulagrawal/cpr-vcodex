@@ -44,6 +44,7 @@ class HomeActivity final : public Activity {
   void onAppsOpen();
   void onReadingStatsOpen();
   void onSyncDayOpen();
+  bool incrementSyncDayOneDay();
   void onOpdsBrowserOpen();
 
   int getMenuItemCount() const;

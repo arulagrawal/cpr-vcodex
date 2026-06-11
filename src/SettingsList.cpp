@@ -109,6 +109,8 @@ const std::vector<SettingInfo>& getSettingsList() {
 
         // --- Apps ---
         SettingInfo::Toggle(StrId::STR_DISPLAY_DAY, &CrossPointSettings::displayDay, "displayDay", StrId::STR_APPS),
+        SettingInfo::Toggle(StrId::STR_SYNC_DAY_LONG_PRESS_NEXT_DAY, &CrossPointSettings::syncDayLongPressNextDay,
+                            "syncDayLongPressNextDay", StrId::STR_APPS),
         SettingInfo::Enum(StrId::STR_CHOOSE_WIFI, &CrossPointSettings::syncDayWifiChoice,
                           {StrId::STR_REFRESH_MODE_AUTO, StrId::STR_MANUAL}, "syncDayWifiChoice", StrId::STR_APPS),
         SettingInfo::Enum(StrId::STR_SYNC_DAY_REMINDER_EVERY, &CrossPointSettings::syncDayReminderStarts,

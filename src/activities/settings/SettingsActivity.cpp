@@ -188,6 +188,7 @@ const std::vector<SettingInfo>& getDeviceOnlyAppSettings() {
       SettingInfo::Action(StrId::STR_SYNC_DAY, SettingAction::SyncDay),
       SettingInfo::Action(StrId::STR_TIME_ZONE, SettingAction::TimeZone),
       SettingInfo::Toggle(StrId::STR_DISPLAY_DAY, &CrossPointSettings::displayDay),
+      SettingInfo::Toggle(StrId::STR_SYNC_DAY_LONG_PRESS_NEXT_DAY, &CrossPointSettings::syncDayLongPressNextDay),
       SettingInfo::Enum(StrId::STR_CHOOSE_WIFI, &CrossPointSettings::syncDayWifiChoice,
                         {StrId::STR_REFRESH_MODE_AUTO, StrId::STR_MANUAL}),
       SettingInfo::Enum(StrId::STR_SYNC_DAY_REMINDER_EVERY, &CrossPointSettings::syncDayReminderStarts,
