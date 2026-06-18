@@ -47,12 +47,12 @@ The philosophy of this fork is simple: keep the firmware fast, stable, and focus
 |---|---|
 | Project | `CPR-vCodex` |
 | Device | `Xteink X4`; `Xteink X3` compatibility reported by users, not personally tested |
-| Current release (CPR-vCodex) build | [`1.3.0.23-cpr-vcodex`](https://github.com/franssjz/cpr-vcodex/releases/tag/1.3.0.23-cpr-vcodex) |
+| Current release (CPR-vCodex) build | [`1.3.0.26-cpr-vcodex`](https://github.com/franssjz/cpr-vcodex/releases/tag/1.3.0.26-cpr-vcodex) |
 | Latest SD font package | [`sd-fonts-m1-b4`](https://github.com/franssjz/cpr-vcodex/releases/tag/sd-fonts-m1-b4) |
 | Changelog | [CHANGELOG.md](./CHANGELOG.md) |
 | Current release sync | Selected CrossPoint Reader fixes after [`3392b3e3`](https://github.com/crosspoint-reader/crosspoint-reader/commit/3392b3e3) through [`fd5b8078`](https://github.com/crosspoint-reader/crosspoint-reader/commit/fd5b8078), including EPUB image/cache/CSS/parser performance, KOReader chapter-start mapping, font-upload hardening, long-press chapter-start navigation, progress-bar placement, and `open-x4-sdk` [`26648d6`](https://github.com/crosspoint-reader/community-sdk/commit/26648d643a1c883ab2f71e1869d05fe2a0c9d498). Hebrew/RTL, translation-only churn, OpenDyslexic storage migration, docs-only guide updates, and t5s3 README-only changes remain deferred. |
-| Current release fixes | Restores the fast reader dictionary flow on X3/X4, removes the problematic short-power-button dictionary shortcut, and fixes the Calibre-Web OPDS `Recent Books` crash. |
-| Latest release notes | - Reader dictionary lookup again uses the stable menu flow with preparation/search popups and no short-power-button dictionary shortcut.<br>- Definition text size is now limited to the real supported built-in UI sizes, keeping `Small` and `Large` without the heavier SD-font definition rendering path.<br>- Dictionary overlays keep the current non-image reader page and avoid full-screen framebuffer caches to preserve heap on X3/X4.<br>- OPDS feed loading no longer aborts if the HTTP client probes the parser stream while reading Calibre-Web feeds such as `Recent Books` ([#100](https://github.com/franssjz/cpr-vcodex/issues/100)). |
+| Current release fixes | Protects Reading Stats and heatmap data with recovery-safe persistence, an internal restore backup, and configurable Sync Day-based autobackups. |
+| Latest release notes | - Reading Stats now keeps an internal `reading_stats.json.bak` and avoids overwriting stats when boot recovery skipped loading them, reducing the risk of accidental heatmap/tracking data loss.<br>- `Settings > Apps > Reading Stats` now includes configurable autobackups (`Off`, `1`, `7`, `14`, `21` days) and a confirmed `Clean backups` action for `/exports/stats_backup_YYYY-MM-DD` files.<br>- Autobackups are checked on boot, after Sync Day/manual date changes, and when entering Reading Stats; the new backup UI text is translated across all bundled languages. |
 | Base firmware line | `CrossPoint Reader 1.3.0` |
 | Latest official commit reviewed | [`fd5b8078`](https://github.com/crosspoint-reader/crosspoint-reader/commit/fd5b8078) |
 | Latest official commit incorporated | Selected EPUB/rendering, cache, filesystem, image, KOReader Sync, font-upload, SDK, and navigation fixes from [`7accc607`](https://github.com/crosspoint-reader/crosspoint-reader/commit/7accc607) through [`fd5b8078`](https://github.com/crosspoint-reader/crosspoint-reader/commit/fd5b8078); larger upstream bookmark, RTL, OTA/downloader, translation-bulk, and settings rewrites remain intentionally deferred. |
@@ -112,10 +112,10 @@ Use on the Xteink:
 Dictionary download sources vary in quality, completeness, format, and license. Always extract the downloaded package until you have the `.ifo`, `.idx`, and `.dict` files, and check the license before redistributing a dictionary.
 
 Monolingual (Defining) dictionary:
-- ...
+- [WikDict StarDict downloads](https://download.wikdict.com/dictionaries/stardict/) includes several monolingual and bilingual StarDict packages. Extract packages until you have matching `.ifo`, `.idx`, and uncompressed `.dict` files.
 
 Bilingual (Translation) dictionary:
-- ...
+- [WikDict StarDict downloads](https://download.wikdict.com/dictionaries/stardict/) includes translation dictionaries such as German-English and English-German, depending on the published package.
 
 If you know reliable public dictionary links for more languages, please contact the project or open an issue/discussion so this list can be updated.
 
@@ -575,7 +575,7 @@ Each packaged dev build now keeps the base firmware line and the local flash ide
 Practical values to look at:
 
 - base firmware line: `CrossPoint Reader 1.3.0`
-- current release build style: `1.3.0.23-cpr-vcodex`
+- current release build style: `1.3.0.26-cpr-vcodex`
 - packaged artifact style: `artifacts/<version>-cpr-vcodex.bin`
 
 The incremental `.bNNNN` suffix exists specifically to help distinguish newer flashes from older ones on real hardware.
@@ -645,10 +645,10 @@ Release publishing:
 - before tagging, run:
 
 ```powershell
-python scripts/pre_release_check.py --tag 1.3.0.23-cpr-vcodex
+python scripts/pre_release_check.py --tag 1.3.0.26-cpr-vcodex
 ```
 
-- push a stable tag named like `1.3.0.23-cpr-vcodex`
+- push a stable tag named like `1.3.0.26-cpr-vcodex`
 - the release workflow builds `gh_release`, validates that the packaged artifact
   name matches the tag, and attaches only the flashable `<tag>.bin` to the GitHub Release
 - tagged CI release builds derive the firmware release number from the tag, not

@@ -8,7 +8,7 @@
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
-#include <esp_system.h>
+#include <MemoryBudget.h>
 
 #include <iterator>
 #include <limits>
@@ -87,6 +87,22 @@ uint8_t getStatsChapterProgressPercent(const int currentPage, const int pageCoun
 
   return static_cast<uint8_t>(clampPercent(
       static_cast<int>((static_cast<float>(currentPage + 1) / static_cast<float>(pageCount)) * 100.0f + 0.5f)));
+}
+
+bool releaseReaderSdFontCachesForLowMemory(const GfxRenderer& renderer, const char* tag, const char* reason) {
+  const int fontId = SETTINGS.getReaderFontId();
+  if (!renderer.isSdCardFont(fontId)) {
+    return false;
+  }
+
+  const auto before = MemoryBudget::snapshot();
+  if (!renderer.releaseSdCardFontForLowMemory(fontId)) {
+    return false;
+  }
+  const auto after = MemoryBudget::snapshot();
+  LOG_DBG(tag, "Released SD font caches after %s: free=%u->%u maxAlloc=%u->%u", reason, before.freeHeap,
+          after.freeHeap, before.maxAllocHeap, after.maxAllocHeap);
+  return true;
 }
 
 void markStatsCompletedAtEnd(Epub& epub, int spineIndex) {
@@ -343,6 +359,11 @@ void EpubReaderActivity::loop() {
     }
   }
 
+  if (ReaderUtils::shouldToggleStatusBar(mappedInput)) {
+    toggleTemporaryStatusBar();
+    return;
+  }
+
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) && mappedInput.getHeldTime() >= bookmarkToggleMs) {
     waitingForConfirmSecondClick = false;
     firstConfirmClickMs = 0UL;
@@ -517,6 +538,21 @@ void EpubReaderActivity::loop() {
 
 void EpubReaderActivity::requestCurrentPageFullRefresh() {
   READING_STATS.noteActivity();
+  pendingForceFullRefresh = true;
+  requestUpdate();
+}
+
+void EpubReaderActivity::toggleTemporaryStatusBar() {
+  READING_STATS.noteActivity();
+  statusBarTemporarilyHidden = !statusBarTemporarilyHidden;
+  invalidateCurrentOverlayPageCache();
+  RenderLock lock(*this);
+  if (section) {
+    cachedSpineIndex = currentSpineIndex;
+    cachedChapterTotalPageCount = section->pageCount;
+    nextPageNumber = section->currentPage;
+  }
+  section.reset();
   pendingForceFullRefresh = true;
   requestUpdate();
 }
@@ -818,7 +854,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
                                  overlayMarginTop),
                              [this](const ActivityResult&) {
                                READING_STATS.resumeSession();
-                               requestCurrentPageFullRefresh();
+                               ReaderUtils::requestReaderUiTransitionRefresh(renderer);
+                               requestUpdate();
                              });
       break;
     }
@@ -836,7 +873,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
                                  overlayMarginTop),
                              [this](const ActivityResult&) {
                                READING_STATS.resumeSession();
-                               requestCurrentPageFullRefresh();
+                               ReaderUtils::requestReaderUiTransitionRefresh(renderer);
+                               requestUpdate();
                              });
       break;
     }
@@ -845,7 +883,8 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       startActivityForResult(std::make_unique<DictionaryActivity>(renderer, mappedInput),
                              [this](const ActivityResult&) {
                                READING_STATS.resumeSession();
-                               requestCurrentPageFullRefresh();
+                               ReaderUtils::requestReaderUiTransitionRefresh(renderer);
+                               requestUpdate();
                              });
       break;
     }
@@ -1026,7 +1065,7 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
   pageTurnDuration = (1UL * 60 * 1000) / PAGE_TURN_RATES[selectedPageTurnOption];
   automaticPageTurnActive = true;
 
-  const uint8_t statusBarHeight = UITheme::getInstance().getStatusBarHeight();
+  const uint8_t statusBarHeight = statusBarTemporarilyHidden ? 0 : UITheme::getInstance().getStatusBarHeight();
   // resets cached section so that space is reserved for auto page turn indicator when None or progress bar only
   if (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight()) {
     // Preserve current reading position so we can restore after reflow.
@@ -1213,6 +1252,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
         section.reset();
         return;
       }
+      releaseReaderSdFontCachesForLowMemory(renderer, "ERS", "section cache build");
     } else {
       LOG_DBG("ERS", "Cache found, skipping build...");
     }
@@ -1363,13 +1403,20 @@ void EpubReaderActivity::silentIndexNextChapterIfNeeded(const uint16_t viewportW
     return;
   }
 
-  LOG_DBG("ERS", "Silently indexing next chapter: %d", nextSpineIndex);
+  if (!MemoryBudget::hasHeapForOptionalEpubRebuild("ERS", "silent next-chapter indexing", nextSpineIndex)) {
+    return;
+  }
+
+  LOG_DBG("ERS", "Silently indexing next chapter: %d (free=%u, maxAlloc=%u)", nextSpineIndex, ESP.getFreeHeap(),
+          ESP.getMaxAllocHeap());
   if (!nextSection.createSectionFile(SETTINGS.getReaderFontId(), SETTINGS.getReaderLineCompression(),
                                      SETTINGS.extraParagraphSpacing, SETTINGS.forceParagraphIndents,
                                      SETTINGS.paragraphAlignment, viewportWidth, viewportHeight,
                                      SETTINGS.hyphenationEnabled, bionicNormalLayout, SETTINGS.embeddedStyle,
                                      SETTINGS.imageRendering)) {
     LOG_ERR("ERS", "Failed silent indexing for chapter: %d", nextSpineIndex);
+  } else {
+    releaseReaderSdFontCachesForLowMemory(renderer, "ERS", "silent section cache build");
   }
 }
 
@@ -1404,16 +1451,18 @@ void EpubReaderActivity::renderContents(std::shared_ptr<Page> page, const int or
   fcm->resetStats();
 
   // Font prewarm: scan pass accumulates text, then prewarm, then real render
-  const uint32_t heapBefore = esp_get_free_heap_size();
+  const auto heapBefore = MemoryBudget::snapshot();
   auto scope = fcm->createPrewarmScope();
   page->recordFontUsage(*fcm, SETTINGS.getReaderFontId(), SETTINGS.bionicReading);
   scope.endScanAndPrewarm();
-  const uint32_t heapAfter = esp_get_free_heap_size();
+  const auto heapAfter = MemoryBudget::snapshot();
   fcm->logStats("prewarm");
   const auto tPrewarm = millis();
 
-  LOG_DBG("ERS", "Heap: before=%lu after=%lu delta=%ld", heapBefore, heapAfter,
-          (int32_t)heapAfter - (int32_t)heapBefore);
+  LOG_DBG("ERS", "Heap prewarm: free=%u->%u delta=%ld maxAlloc=%u->%u delta=%ld", heapBefore.freeHeap,
+          heapAfter.freeHeap, static_cast<int32_t>(heapAfter.freeHeap) - static_cast<int32_t>(heapBefore.freeHeap),
+          heapBefore.maxAllocHeap, heapAfter.maxAllocHeap,
+          static_cast<int32_t>(heapAfter.maxAllocHeap) - static_cast<int32_t>(heapBefore.maxAllocHeap));
 
   const bool enableTextAA = SETTINGS.textAntiAliasing && !renderer.isDarkMode();
   const bool enableImageGrayscaleOnly = renderer.isDarkMode() && page->hasImages();
@@ -1467,10 +1516,14 @@ void EpubReaderActivity::renderContents(std::shared_ptr<Page> page, const int or
   const bool needsGrayscale = enableTextAA || enableImageGrayscaleOnly;
 
   // Save BW buffer to reset framebuffer and controller state after grayscale data sync.
+  const auto bwStoreHeapBefore = MemoryBudget::snapshot();
   const bool storedBwBuffer = needsGrayscale && renderer.storeBwBuffer();
+  const auto bwStoreHeapAfter = MemoryBudget::snapshot();
   const auto tBwStore = millis();
   if (needsGrayscale && !storedBwBuffer) {
-    LOG_ERR("ERS", "Skipping grayscale enhancement: failed to store BW backup");
+    LOG_ERR("ERS", "Skipping grayscale enhancement: failed to store BW backup (free=%u maxAlloc=%u before=%u/%u)",
+            bwStoreHeapAfter.freeHeap, bwStoreHeapAfter.maxAllocHeap, bwStoreHeapBefore.freeHeap,
+            bwStoreHeapBefore.maxAllocHeap);
   }
 
   // grayscale rendering
@@ -1524,6 +1577,10 @@ void EpubReaderActivity::renderContents(std::shared_ptr<Page> page, const int or
 }
 
 void EpubReaderActivity::renderStatusBar() const {
+  if (statusBarTemporarilyHidden) {
+    return;
+  }
+
   // Calculate progress in book
   const int currentPage = section->currentPage + 1;
   const float pageCount = section->pageCount;
